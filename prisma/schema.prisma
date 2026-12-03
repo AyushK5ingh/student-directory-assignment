@@ -1,0 +1,94 @@
+// Buildemics Student Directory — data model
+// Postgres (Neon on Vercel) + pgvector for semantic search.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DATABASE_URL_UNPOOLED")
+  extensions = [vector]
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String?
+  isAdmin      Boolean   @default(false)
+  profile      Profile?
+  sessions     Session[]
+  createdAt    DateTime  @default(now())
+}
+
+// Server-side sessions: a random token in an httpOnly cookie; only its SHA-256 hash is stored.
+model Session {
+  id        String   @id // sha256(token)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+enum ProfileStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Profile {
+  id     String        @id @default(cuid())
+  userId String?       @unique // null for seeded sample profiles
+  user   User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug   String        @unique
+  status ProfileStatus @default(DRAFT)
+
+  // Consent — nothing is public without it; can be withdrawn at any time.
+  consentPublic Boolean   @default(false)
+  consentAt     DateTime?
+
+  // Featured — set by an admin only.
+  isResearcher Boolean @default(false)
+  isSample     Boolean @default(false)
+
+  // Structured profile (same shape as lib/profile/schema.ts)
+  name         String   @default("")
+  headline     String?
+  bio          String?
+  school       String?
+  grade        Int?
+  city         String?
+  contactEmail String?
+  subjects     String[]
+  skills       String[]
+  tags         String[] // lowercased skills + subjects for filtering
+  links        Json     @default("[]")
+  research     Json     @default("[]")
+  projects     Json     @default("[]")
+
+  // Per-field privacy toggles
+  privacy Json @default("{\"showSchool\":true,\"showGrade\":true,\"showCity\":false,\"showEmail\":false}")
+
+  // Inputs + AI pipeline
+  resumeBlobUrl   String?
+  resumeFileName  String?
+  projectInputs   Json      @default("[]") // [{title, url, description}] typed by the student
+  projectFiles    Json      @default("[]") // [{url, name, contentType}]
+  aiDraft         Json?
+  missingFields   String[]
+  generationCount Int       @default(0)
+  generationDay   String? // YYYY-MM-DD, resets the daily counter
+  searchText      String?
+  embedding       Unsupported("vector(1024)")?
+
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, consentPublic, isResearcher])
+  @@index([tags], type: Gin)
+}

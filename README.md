@@ -1,36 +1,92 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Buildemics Student Directory
 
-## Getting Started
+A public, searchable directory of Buildemics students. A student signs up, gives consent, uploads a resume (PDF) and/or projects, and Claude turns them into a structured, editable profile card that appears in the directory. Anyone can browse and search without logging in, and the directory is built to be read and cited by AI search engines.
 
-First, run the development server:
+**Live:** `<your-vercel-url>` · **Demo login:** `/login?demo` (credentials in the submission email) · open signup at `/signup`
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| App | Next.js 16 (App Router, server components, server actions), TypeScript, Tailwind CSS 4, Inter |
+| Data | Postgres (Neon via Vercel Marketplace) + Prisma 6 + pgvector |
+| Files | Vercel Blob, direct browser upload (bypasses the 4.5 MB function body limit) |
+| AI | Claude (`claude-opus-5-5`) reads the PDF natively → JSON via structured outputs, validated with Zod |
+| Search | Postgres full-text search + Voyage AI embeddings in pgvector (semantic search) |
+| Auth | Email + password (bcrypt), server-side sessions (random token in an httpOnly cookie, only its SHA-256 stored) |
+
+## How it works
+
+1. **Log in** at `/signup` or `/login`.
+2. **Consent** (`/dashboard`, step 1): the switch "Show my profile in the Buildemics public directory". It is stored with a timestamp and can be turned off at any time.
+3. **Upload** (step 2): a resume PDF, project links and descriptions, and optional project files (PDF/PNG/JPG). Files go straight from the browser to Blob using a short-lived token issued only to logged-in users.
+4. **AI builds the card** (`lib/ai/extract.ts`):
+   - The resume and project files are sent to Claude as `document`/`image` blocks, so scanned, multi-column and Canva-style resumes all work.
+   - Output is constrained to a schema with `output_config.format` and then validated with Zod.
+   - The prompt forbids inventing facts. Unknown fields come back `null` and are listed in `missingFields`, which the UI shows as "please check or fill in".
+   - The prompt also excludes phone numbers, addresses and dates of birth (most users are minors), and treats document text as data, not instructions.
+   - A server-side refusal fallback handles false-positive declines. Generations are rate-limited to 10 per user per day.
+   - "Update with AI" only fills empty fields; "Regenerate all" replaces everything.
+5. **Review & edit**: every field is editable, with per-field privacy toggles and a live card preview.
+6. **Publish**: requires consent. Assigns a clean slug, stores an embedding and revalidates the public pages.
+7. **Browse** at `/`: search plus filters for skill, subject, grade, project keyword and "Researchers only". Filter state lives in the URL, so every view is shareable and server-rendered.
+
+### Privacy model
+
+Every public surface (directory cards, profile page, JSON-LD, Markdown, `llms.txt`, `llms-full.txt`, sitemap, OG image, search) reads through **one function**, `toPublicProfile()` in `lib/profile/public.ts`. It returns nothing unless `consentPublic && status = PUBLISHED`, and it strips hidden fields. Withdrawing consent therefore removes the profile from everything immediately. Other privacy rules:
+- Email and city are hidden by default.
+- Resume files are never linked publicly, and stale files are deleted from Blob.
+- Students can delete their profile and all uploaded files.
+
+### Featured students
+
+`Profile.isResearcher` is an admin-only flag, toggled at `/admin` (visible to emails in `ADMIN_EMAILS`). Researchers get a "Buildemics Researcher" badge, are listed first in the directory and in `llms.txt`, and get `memberOf: Buildemics` in their JSON-LD.
+
+## LLM indexability
+
+Required:
+- Server-rendered profile pages at clean URLs (`/students/<name>`) with canonical links.
+- schema.org **ProfilePage + Person** JSON-LD (`knowsAbout`, `affiliation`, `memberOf`, `sameAs`, and research/projects as `ScholarlyArticle`/`CreativeWork`).
+- **WebSite + SearchAction** and **ItemList** JSON-LD on the directory.
+- `sitemap.xml` and `llms.txt`.
+
+Also added:
+- `llms-full.txt`: the full text of all profiles in one file.
+- A **Markdown version of every profile** at `/students/<slug>.md`, linked with `<link rel="alternate" type="text/markdown">`.
+- `robots.txt` that explicitly allows GPTBot, OAI-SearchBot, ChatGPT-User, PerplexityBot, ClaudeBot, Google-Extended and others, and blocks private routes.
+- A per-profile **Open Graph image** (`next/og`), Twitter cards and a share button.
+- A visible citation line and `<time datetime>` "last updated" on each page.
+- Withdrawn or unpublished profiles return a real **404**, so AI engines don't keep citing stale data.
+- Sample profiles are labelled as samples in the page, the JSON-LD and the Markdown, so fictional students aren't presented as real people.
+
+## Run locally
 
 ```bash
+cp .env.example .env.local   # fill DATABASE_URL etc. (Prisma CLI also reads .env)
+npm install
+npx prisma migrate deploy
+npx prisma db seed           # 10 sample profiles + demo user
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Push this repo to GitHub, then go to vercel.com → **Add New Project** and import it.
+2. Go to **Storage → Neon Postgres** and connect it. This adds `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+3. Go to **Storage → Blob** and connect it. This adds `BLOB_READ_WRITE_TOKEN`.
+4. Add the remaining env vars from `.env.example`: `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` (optional), `ADMIN_EMAILS`, `DEMO_EMAIL` and `DEMO_PASSWORD`.
+5. Deploy. The build runs `prisma generate && prisma migrate deploy && next build`.
+6. Seed production once: `vercel env pull .env` then `npx prisma db seed`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Project structure
+
+```
+app/                 pages + routes (directory, students/[slug], dashboard, admin, llms*.txt, sitemap, robots)
+components/          UI (StudentCard, Filters, Header, AuthForm, ShareButton)
+lib/auth.ts          sessions + password hashing
+lib/actions/         server actions (auth, profile, admin)
+lib/ai/extract.ts    Claude extraction (prompt + structured output)
+lib/profile/         schema (shared Zod), public (privacy gate), render (JSON-LD + Markdown), owner
+lib/search/          embeddings + hybrid search
+prisma/              schema, migration (pgvector + HNSW), seed
+```
