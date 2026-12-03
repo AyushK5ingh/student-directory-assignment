@@ -2,7 +2,7 @@
 
 A public, searchable directory of Buildemics students. A student signs up, gives consent, uploads a resume (PDF) and/or projects, and an AI model (Gemini or Claude) turns them into a structured, editable profile card that appears in the directory. Anyone can browse and search without logging in, and the directory is built to be read and cited by AI search engines.
 
-**Live:** `<your-vercel-url>` · **Demo login:** `/login?demo` (credentials in the submission email) · open signup at `/signup`
+**Live:** https://student-directory-assignment-omega.vercel.app · **Demo login:** [/login?demo](https://student-directory-assignment-omega.vercel.app/login?demo) (pre-filled) · open signup at `/signup`
 
 ## Stack
 
